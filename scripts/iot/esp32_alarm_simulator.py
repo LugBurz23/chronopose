@@ -6,6 +6,7 @@
 
 import sys
 import time
+
 import paho.mqtt.client as mqtt
 
 # Настройки (должны совпадать с mosquitto.conf)
