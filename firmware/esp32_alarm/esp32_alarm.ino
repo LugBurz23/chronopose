@@ -5,80 +5,46 @@
 #include <WiFi.h>
 #include <PubSubClient.h>
 
-// --- Настройки Wi-Fi ---
-const char* ssid = "YOUR_WIFI_SSID";
-const char* password = "YOUR_WIFI_PASSWORD";
+const char* WIFI_SSID = "YOUR_WIFI"; // заполнить локально, не коммитить
+const char* WIFI_PASS = "YOUR_PASSWORD";
+const char* MQTT_HOST = "192.168.1.10"; // ноутбук с Mosquitto
+const char* MQTT_USER = "esp32";        // пользователь из infra/mosquitto/acl
+const char* MQTT_PASS = "YOUR_ESP32_PASSWORD";
+const int LED_PIN = 2;
 
-// --- Настройки MQTT (из задачи SCRUM-48) ---
-const char* mqtt_server = "192.168.1.100"; // IP-адрес брокера Mosquitto
-const int mqtt_port = 1883;
-const char* mqtt_user = "esp32";
-const char* mqtt_pass = "secret_esp32";
+WiFiClient net;
+PubSubClient mqtt(net);
+unsigned long alarmUntil = 0;
 
-// --- Пины ---
-const int buzzerPin = 4;  // Пин для пищалки
-const int ledPin = 2;     // Встроенный светодиод
-
-WiFiClient espClient;
-PubSubClient client(espClient);
-
-void setup_wifi() {
-  delay(10);
-  Serial.println();
-  Serial.print("Connecting to ");
-  Serial.println(ssid);
-  WiFi.begin(ssid, password);
-  while (WiFi.status() != WL_CONNECTED) {
-    delay(500);
-    Serial.print(".");
-  }
-  Serial.println("\nWiFi connected");
-}
-
-void callback(char* topic, byte* payload, unsigned int length) {
-  Serial.print("Message arrived [");
-  Serial.print(topic);
-  Serial.print("] ");
-  for (unsigned int i = 0; i < length; i++) {
-    Serial.print((char)payload[i]);
-  }
-  Serial.println();
-
-  // Пришёл сигнал тревоги — включаем пищалку и мигаем
-  tone(buzzerPin, 1000); // Пищим на частоте 1000 Гц
-  digitalWrite(ledPin, HIGH);
-  delay(2000);           // 2 секунды тревоги
-  noTone(buzzerPin);
-  digitalWrite(ledPin, LOW);
+void onMessage(char* topic, byte* payload, unsigned int len) {
+    alarmUntil = millis() + 10000; // 10 секунд мигания на каждое событие
+    mqtt.publish("cps/actuators/esp32_01/ack", "alarm", false);
 }
 
 void reconnect() {
-  while (!client.connected()) {
-    Serial.print("Attempting MQTT connection...");
-    if (client.connect("ESP32Client", mqtt_user, mqtt_pass)) {
-      Serial.println("connected");
-      client.subscribe("cps/alerts"); // Подписываемся на алерты
-    } else {
-      Serial.print("failed, rc=");
-      Serial.print(client.state());
-      Serial.println(" try again in 5 seconds");
-      delay(5000);
+    while (!mqtt.connected()) {
+        if (mqtt.connect("esp32_01", MQTT_USER, MQTT_PASS)) {
+            mqtt.subscribe("cps/alerts");
+            mqtt.publish("cps/actuators/esp32_01/status", "online", true);
+        } else {
+            delay(2000);
+        }
     }
-  }
 }
 
 void setup() {
-  pinMode(buzzerPin, OUTPUT);
-  pinMode(ledPin, OUTPUT);
-  Serial.begin(115200);
-  setup_wifi();
-  client.setServer(mqtt_server, mqtt_port);
-  client.setCallback(callback);
+    pinMode(LED_PIN, OUTPUT);
+    WiFi.begin(WIFI_SSID, WIFI_PASS);
+    while (WiFi.status() != WL_CONNECTED) delay(300);
+    mqtt.setServer(MQTT_HOST, 1883);
+    mqtt.setCallback(onMessage);
 }
 
 void loop() {
-  if (!client.connected()) {
-    reconnect();
-  }
-  client.loop();
+    if (!mqtt.connected()) reconnect();
+    mqtt.loop();
+    bool on = millis() < alarmUntil && (millis() / 200) % 2 == 0;
+    digitalWrite(LED_PIN, on ? HIGH : LOW);
 }
+
+
